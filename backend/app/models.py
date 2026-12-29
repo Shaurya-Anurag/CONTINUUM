@@ -110,3 +110,59 @@ class AuditEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 Index("ix_claim_project_status", Claim.project_id, Claim.status)
+
+
+class ClaimAssertion(Base):
+    """Bitemporal assertion: valid_* is domain time; recorded_* is system time."""
+    __tablename__ = "claim_assertions"
+    __table_args__ = (
+        Index("ix_assertion_claim_valid", "claim_id", "valid_from", "valid_until"),
+        Index("ix_assertion_recorded", "recorded_from", "recorded_until"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    claim_id: Mapped[str] = mapped_column(ForeignKey("claims.id", ondelete="CASCADE"), index=True)
+    statement: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False)
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    valid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    recorded_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    recorded_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    supersedes_assertion_id: Mapped[str | None] = mapped_column(ForeignKey("claim_assertions.id"))
+    evidence_ids: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    recorded_by: Mapped[str] = mapped_column(String(180), nullable=False)
+    rationale: Mapped[str | None] = mapped_column(Text)
+
+
+class KnowledgeEntity(Base):
+    """Canonical project-scoped entity used by the knowledge graph."""
+    __tablename__ = "knowledge_entities"
+    __table_args__ = (
+        UniqueConstraint("project_id", "entity_type", "normalized_name", name="uq_project_entity_name"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    entity_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    canonical_name: Mapped[str] = mapped_column(String(240), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(240), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    properties: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EntityRelationship(Base):
+    """Typed, optionally evidence-attributed edge between project entities."""
+    __tablename__ = "entity_relationships"
+    __table_args__ = (
+        UniqueConstraint("project_id", "source_entity_id", "target_entity_id", "predicate",
+                         name="uq_project_entity_relationship"),
+        Index("ix_relationship_source", "source_entity_id"),
+        Index("ix_relationship_target", "target_entity_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    source_entity_id: Mapped[str] = mapped_column(ForeignKey("knowledge_entities.id", ondelete="CASCADE"))
+    target_entity_id: Mapped[str] = mapped_column(ForeignKey("knowledge_entities.id", ondelete="CASCADE"))
+    predicate: Mapped[str] = mapped_column(String(60), nullable=False)
+    evidence_id: Mapped[str | None] = mapped_column(ForeignKey("evidence.id", ondelete="SET NULL"))
+    confidence: Mapped[float | None] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
