@@ -93,3 +93,46 @@ def test_entity_identity_is_project_scoped_and_relationship_is_evidence_ready():
         assert db.query(KnowledgeEntity).filter_by(project_id="p1").count() == 2
         assert db.query(EntityRelationship).filter_by(project_id="p1").one().predicate == "depends_on"
     engine.dispose()
+
+
+def test_bitemporal_correction_preserves_what_system_knew_before_correction():
+    engine = make_db()
+    valid_start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    learned_original = datetime(2026, 2, 1, tzinfo=timezone.utc)
+    learned_correction = datetime(2026, 4, 1, tzinfo=timezone.utc)
+    valid_query = datetime(2026, 3, 1, tzinfo=timezone.utc)
+    with Session(engine) as db:
+        db.add(Project(id="p", name="P", description=""))
+        db.flush()
+        db.add(Claim(id="c", project_id="p", statement="Runtime version", category="context", status=ClaimStatus.proposed))
+        db.flush()
+        original = ClaimAssertion(
+            id="old", claim_id="c", statement="Runtime was Python 3.11", status="verified",
+            valid_from=valid_start, valid_until=None, recorded_from=learned_original,
+            recorded_until=learned_correction, recorded_by="reviewer",
+        )
+        corrected = ClaimAssertion(
+            id="new", claim_id="c", statement="Runtime was Python 3.12", status="verified",
+            valid_from=valid_start, valid_until=None, recorded_from=learned_correction,
+            recorded_until=None, supersedes_assertion_id="old", recorded_by="reviewer",
+            rationale="A later-discovered deployment record corrected the earlier assertion",
+        )
+        db.add_all([original, corrected])
+        db.commit()
+
+        def visible(known_at):
+            return db.query(ClaimAssertion).join(Claim).filter(
+                Claim.project_id == "p",
+                ClaimAssertion.valid_from <= valid_query,
+                (ClaimAssertion.valid_until.is_(None) | (ClaimAssertion.valid_until > valid_query)),
+                ClaimAssertion.recorded_from <= known_at,
+                (ClaimAssertion.recorded_until.is_(None) | (ClaimAssertion.recorded_until > known_at)),
+            ).all()
+
+        assert [row.statement for row in visible(datetime(2026, 3, 1, tzinfo=timezone.utc))] == [
+            "Runtime was Python 3.11"
+        ]
+        assert [row.statement for row in visible(datetime(2026, 5, 1, tzinfo=timezone.utc))] == [
+            "Runtime was Python 3.12"
+        ]
+    engine.dispose()
