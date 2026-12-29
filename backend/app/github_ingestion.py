@@ -1,4 +1,5 @@
 from urllib.parse import urlparse
+import base64
 import hashlib
 import re
 from uuid import uuid4
@@ -35,6 +36,17 @@ def fetch(client, path, raw=False):
         return None
     response.raise_for_status()
     return response.text if raw else response.json()
+
+
+def decode_readme_payload(payload: dict) -> str:
+    """Decode GitHub's repository README metadata response."""
+    encoded = payload.get("content") or ""
+    if payload.get("encoding") != "base64" or not encoded:
+        return ""
+    try:
+        return base64.b64decode(encoded).decode("utf-8", errors="replace")
+    except (ValueError, TypeError):
+        return ""
 
 
 def classify_claim(statement: str) -> str:
@@ -130,14 +142,17 @@ def ingest_public_repository(db: Session, project_id: str, repository: str):
 
         repo_url = metadata.get("html_url", "https://github.com/" + full_name)
         default_branch = metadata.get("default_branch", "main")
-        readme = fetch(client, base + "/readme", raw=True)
+        readme_meta = fetch(client, base + "/readme")
+        readme = decode_readme_payload(readme_meta or {})
         if readme:
-            # Keep a useful, bounded excerpt instead of only the first README line.
+            # Use GitHub's canonical README URL/path rather than assuming README.md.
             excerpt = "\n".join(line.rstrip() for line in readme.splitlines() if line.strip())[:5000]
+            readme_url = (readme_meta or {}).get("html_url") or (
+                repo_url + "/blob/" + default_branch + "/" + (readme_meta or {}).get("path", "README.md")
+            )
             record(
                 "github_readme", full_name + " README",
-                repo_url + "/blob/" + default_branch + "/README.md",
-                excerpt, "Repository overview: " + excerpt[:900], "README",
+                readme_url, excerpt, "Repository overview: " + excerpt[:900], "README",
             )
 
         commits = fetch(client, base + "/commits?per_page=15") or []
