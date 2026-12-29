@@ -9,9 +9,12 @@ from sqlalchemy.orm import Session, joinedload
 from .database import Base, engine, get_db
 from .models import (
     Project, Claim, ClaimStatus, AuditEvent, Source, Evidence, ClaimEvidence,
-    ClaimVersion, HandoverRecord,
+    ClaimVersion, HandoverRecord, ClaimAssertion, KnowledgeEntity, EntityRelationship,
 )
-from .schemas import ProjectOut, ClaimOut, ReviewIn, HandoverRequest, HandoverOut, GitHubImportIn
+from .schemas import (
+    ProjectOut, ClaimOut, ReviewIn, HandoverRequest, HandoverOut, GitHubImportIn,
+    AssertionCreate, EntityCreate, RelationshipCreate,
+)
 from .services import seed_demo, get_claim, claim_payload
 from .github_ingestion import ingest_public_repository
 
@@ -250,10 +253,6 @@ def create_handover(project_id: str, payload: HandoverRequest, db: Session = Dep
         "scope": payload.scope, "generated_at": generated_at, "verified": verified,
         "needs_review": needs_review, "conflicts": conflicts, "excluded_count": excluded,
     }
-
-from .models import ClaimAssertion, KnowledgeEntity, EntityRelationship
-from .schemas import AssertionCreate, EntityCreate, RelationshipCreate
-
 
 @app.post("/api/v1/claims/{claim_id}/assertions")
 def create_claim_assertion(claim_id: str, payload: AssertionCreate, db: Session = Depends(get_db)):
