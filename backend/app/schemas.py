@@ -71,3 +71,29 @@ class HandoverRecordOut(BaseModel):
     created_by: str
     created_at: datetime
     approved_at: datetime | None
+
+
+class AssertionCreate(BaseModel):
+    statement: str = Field(min_length=1, max_length=4000)
+    status: str = Field(default="proposed", pattern="^(proposed|verified|rejected|conflict|superseded)$")
+    valid_from: datetime
+    valid_until: datetime | None = None
+    supersedes_assertion_id: str | None = None
+    evidence_ids: list[str] = Field(default_factory=list)
+    recorded_by: str = Field(min_length=1, max_length=180)
+    rationale: str | None = Field(default=None, max_length=2000)
+
+
+class EntityCreate(BaseModel):
+    entity_type: str = Field(min_length=1, max_length=40)
+    canonical_name: str = Field(min_length=1, max_length=240)
+    description: str | None = Field(default=None, max_length=2000)
+    properties: dict = Field(default_factory=dict)
+
+
+class RelationshipCreate(BaseModel):
+    source_entity_id: str
+    target_entity_id: str
+    predicate: str = Field(min_length=1, max_length=60)
+    evidence_id: str | None = None
+    confidence: float | None = Field(default=None, ge=0, le=1)
