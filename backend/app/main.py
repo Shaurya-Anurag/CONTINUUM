@@ -250,3 +250,146 @@ def create_handover(project_id: str, payload: HandoverRequest, db: Session = Dep
         "scope": payload.scope, "generated_at": generated_at, "verified": verified,
         "needs_review": needs_review, "conflicts": conflicts, "excluded_count": excluded,
     }
+
+from .models import ClaimAssertion, KnowledgeEntity, EntityRelationship
+from .schemas import AssertionCreate, EntityCreate, RelationshipCreate
+
+
+@app.post("/api/v1/claims/{claim_id}/assertions")
+def create_claim_assertion(claim_id: str, payload: AssertionCreate, db: Session = Depends(get_db)):
+    claim = db.get(Claim, claim_id)
+    if not claim:
+        raise HTTPException(404, "Claim not found")
+    if payload.valid_until and payload.valid_until <= payload.valid_from:
+        raise HTTPException(422, "valid_until must be later than valid_from")
+    if payload.supersedes_assertion_id:
+        prior = db.get(ClaimAssertion, payload.supersedes_assertion_id)
+        if not prior or prior.claim_id != claim_id:
+            raise HTTPException(422, "Superseded assertion must belong to the same claim")
+    evidence_ids = list(dict.fromkeys(payload.evidence_ids))
+    if evidence_ids:
+        rows = db.query(Evidence).join(Source).filter(
+            Evidence.id.in_(evidence_ids), Source.project_id == claim.project_id
+        ).all()
+        if len(rows) != len(evidence_ids):
+            raise HTTPException(422, "Every evidence ID must belong to this project")
+    row = ClaimAssertion(
+        id=str(uuid4()), claim_id=claim_id, statement=payload.statement,
+        status=payload.status, valid_from=payload.valid_from, valid_until=payload.valid_until,
+        supersedes_assertion_id=payload.supersedes_assertion_id, evidence_ids=evidence_ids,
+        recorded_by=payload.recorded_by, rationale=payload.rationale,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {
+        "id": row.id, "claim_id": row.claim_id, "statement": row.statement, "status": row.status,
+        "valid_from": row.valid_from, "valid_until": row.valid_until,
+        "recorded_from": row.recorded_from, "recorded_until": row.recorded_until,
+        "supersedes_assertion_id": row.supersedes_assertion_id,
+        "evidence_ids": row.evidence_ids, "recorded_by": row.recorded_by, "rationale": row.rationale,
+    }
+
+
+@app.get("/api/v1/projects/{project_id}/timeline")
+def project_timeline(
+    project_id: str, valid_at: datetime, known_at: datetime | None = None,
+    db: Session = Depends(get_db),
+):
+    if not db.get(Project, project_id):
+        raise HTTPException(404, "Project not found")
+    knowledge_time = known_at or datetime.now(timezone.utc)
+    rows = db.query(ClaimAssertion).join(Claim).filter(
+        Claim.project_id == project_id,
+        ClaimAssertion.valid_from <= valid_at,
+        (ClaimAssertion.valid_until.is_(None) | (ClaimAssertion.valid_until > valid_at)),
+        ClaimAssertion.recorded_from <= knowledge_time,
+        (ClaimAssertion.recorded_until.is_(None) | (ClaimAssertion.recorded_until > knowledge_time)),
+    ).order_by(ClaimAssertion.recorded_from.asc()).all()
+    return {
+        "project_id": project_id, "valid_at": valid_at, "known_at": knowledge_time,
+        "semantics": {
+            "valid_time": "When the assertion applies in the project domain.",
+            "transaction_time": "When the assertion was recorded as known by CONTINUUM.",
+        },
+        "assertions": [{
+            "id": row.id, "claim_id": row.claim_id, "statement": row.statement,
+            "status": row.status, "valid_from": row.valid_from, "valid_until": row.valid_until,
+            "recorded_from": row.recorded_from, "recorded_until": row.recorded_until,
+            "supersedes_assertion_id": row.supersedes_assertion_id,
+            "evidence_ids": row.evidence_ids, "recorded_by": row.recorded_by,
+        } for row in rows],
+    }
+
+
+@app.post("/api/v1/projects/{project_id}/entities")
+def create_knowledge_entity(project_id: str, payload: EntityCreate, db: Session = Depends(get_db)):
+    if not db.get(Project, project_id):
+        raise HTTPException(404, "Project not found")
+    normalized = " ".join(payload.canonical_name.casefold().split())
+    if not normalized:
+        raise HTTPException(422, "Entity name cannot be blank")
+    existing = db.query(KnowledgeEntity).filter_by(
+        project_id=project_id, entity_type=payload.entity_type, normalized_name=normalized
+    ).first()
+    if existing:
+        return {"id": existing.id, "created": False, "canonical_name": existing.canonical_name}
+    row = KnowledgeEntity(
+        id=str(uuid4()), project_id=project_id, entity_type=payload.entity_type,
+        canonical_name=payload.canonical_name.strip(), normalized_name=normalized,
+        description=payload.description, properties=payload.properties,
+    )
+    db.add(row)
+    db.commit()
+    return {"id": row.id, "created": True, "canonical_name": row.canonical_name}
+
+
+@app.post("/api/v1/projects/{project_id}/relationships")
+def create_entity_relationship(project_id: str, payload: RelationshipCreate, db: Session = Depends(get_db)):
+    if not db.get(Project, project_id):
+        raise HTTPException(404, "Project not found")
+    if payload.source_entity_id == payload.target_entity_id:
+        raise HTTPException(422, "Self-relationships are not supported")
+    entities = db.query(KnowledgeEntity).filter(
+        KnowledgeEntity.project_id == project_id,
+        KnowledgeEntity.id.in_([payload.source_entity_id, payload.target_entity_id]),
+    ).all()
+    if len({entity.id for entity in entities}) != 2:
+        raise HTTPException(422, "Both entities must belong to this project")
+    if payload.evidence_id and not db.query(Evidence).join(Source).filter(
+        Evidence.id == payload.evidence_id, Source.project_id == project_id
+    ).first():
+        raise HTTPException(422, "Evidence must belong to this project")
+    existing = db.query(EntityRelationship).filter_by(
+        project_id=project_id, source_entity_id=payload.source_entity_id,
+        target_entity_id=payload.target_entity_id, predicate=payload.predicate,
+    ).first()
+    if existing:
+        return {"id": existing.id, "created": False}
+    row = EntityRelationship(
+        id=str(uuid4()), project_id=project_id, source_entity_id=payload.source_entity_id,
+        target_entity_id=payload.target_entity_id, predicate=payload.predicate,
+        evidence_id=payload.evidence_id, confidence=payload.confidence,
+    )
+    db.add(row)
+    db.commit()
+    return {"id": row.id, "created": True}
+
+
+@app.get("/api/v1/projects/{project_id}/graph")
+def get_knowledge_graph(project_id: str, db: Session = Depends(get_db)):
+    if not db.get(Project, project_id):
+        raise HTTPException(404, "Project not found")
+    entities = db.query(KnowledgeEntity).filter_by(project_id=project_id).order_by(KnowledgeEntity.canonical_name).all()
+    edges = db.query(EntityRelationship).filter_by(project_id=project_id).all()
+    return {
+        "project_id": project_id,
+        "entities": [{
+            "id": row.id, "type": row.entity_type, "name": row.canonical_name,
+            "description": row.description, "properties": row.properties,
+        } for row in entities],
+        "relationships": [{
+            "id": row.id, "source": row.source_entity_id, "target": row.target_entity_id,
+            "predicate": row.predicate, "evidence_id": row.evidence_id, "confidence": row.confidence,
+        } for row in edges],
+    }
