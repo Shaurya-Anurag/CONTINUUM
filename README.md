@@ -2,21 +2,29 @@
 
 **Project Knowledge Intelligence. Your projects evolve. Their knowledge should survive.**
 
-CONTINUUM reconstructs project knowledge from connected sources and turns it into an evidence-backed, human-reviewed handover. It separates source material, extracted claims and verified project knowledge.
+CONTINUUM is a finite-scope, evidence-grounded project knowledge intelligence system. It aims to reconstruct how a software project evolved, what is currently known, what is uncertain or contradictory, and what a successor needs to understand.
 
-## Current implementation
+This repository is a research-engineering portfolio project, not a production SaaS. The implementation prioritizes a complete, testable vertical slice and reproducible evaluation over enterprise deployment, broad connector coverage, or commercial features.
+
+## Implemented foundation
 
 - Next.js App Router, React, TypeScript and custom CSS workspace.
-- FastAPI, Pydantic v2, SQLAlchemy 2 and SQLite local persistence.
+- FastAPI, Pydantic v2, SQLAlchemy 2 and SQLite persistence.
 - Project, source, evidence, claim, claim/evidence, audit, claim-version and persistent-handover records.
-- Public GitHub import for repository metadata, README, up to 15 recent commits and up to 15 open issues.
-- Source snapshots retain external identifiers, source URLs and content hashes. Unchanged snapshots are deduplicated; changed snapshots are retained.
-- Imported records become proposed claims and are never automatically verified.
-- Conservative lexical category triage; this is not LLM semantic extraction.
-- Human review with audit events and durable review-version history.
-- Project-state aggregation endpoint separates verified, uncertain, conflicting and rejected claims.
-- Handover drafts are persisted as immutable content snapshots and can be listed later.
-- GitHub Actions CI runs backend tests and frontend typecheck/build.
+- Public GitHub ingestion for repository metadata, README, up to 15 recent commits and up to 15 open issues.
+- Content-hash deduplication while preserving changed source snapshots.
+- Imported records become proposed claims; lexical classification is explicitly heuristic triage.
+- Human review with audit events and review-version history.
+- Deterministic project-state aggregation and persisted handover snapshots.
+
+## Newly implemented knowledge foundations
+
+- Bitemporal claim assertions distinguish project valid-time from CONTINUUM transaction-time.
+- Timeline query accepts both `valid_at` and `known_at`, allowing the system to answer what applied at a project time based on what was recorded by a knowledge time.
+- Superseding an assertion closes the prior assertion's transaction-time interval while retaining its historical record.
+- Project-scoped canonical entities support normalized identity within an entity type.
+- Typed entity relationships support optional evidence attribution and confidence.
+- Graph and timeline APIs expose these structures.
 
 ## API endpoints
 
@@ -25,39 +33,43 @@ CONTINUUM reconstructs project knowledge from connected sources and turns it int
 | GET | `/health` | Health check |
 | GET | `/api/v1/projects` | List projects |
 | GET | `/api/v1/projects/{id}/summary` | Project metrics |
-| GET | `/api/v1/projects/{id}/state` | Deterministic project-state aggregation |
+| GET | `/api/v1/projects/{id}/state` | Deterministic claim aggregation |
 | GET | `/api/v1/projects/{id}/claims` | Claims and linked evidence |
-| GET | `/api/v1/claims/{id}/versions` | Claim review history |
-| GET | `/api/v1/projects/{id}/sources` | Imported source records |
+| GET | `/api/v1/claims/{id}/versions` | Review history |
+| POST | `/api/v1/claims/{id}/assertions` | Record a bitemporal assertion |
+| GET | `/api/v1/projects/{id}/timeline?valid_at=...&known_at=...` | Query bitemporal project knowledge |
+| POST | `/api/v1/projects/{id}/entities` | Create or resolve a canonical entity |
+| POST | `/api/v1/projects/{id}/relationships` | Create a typed entity edge |
+| GET | `/api/v1/projects/{id}/graph` | Retrieve project entities and relationships |
+| GET | `/api/v1/projects/{id}/sources` | Imported sources |
 | GET | `/api/v1/projects/{id}/events` | Audit chronicle |
 | GET | `/api/v1/projects/{id}/handovers` | Persisted handover drafts |
 | POST | `/api/v1/projects/{id}/sources/github` | Import public GitHub repository |
-| POST | `/api/v1/claims/{id}/review` | Review a claim and append a version |
-| POST | `/api/v1/projects/{id}/handovers` | Generate and persist a handover draft |
+| POST | `/api/v1/claims/{id}/review` | Review a claim |
+| POST | `/api/v1/projects/{id}/handovers` | Generate a handover draft |
 
-## Trust invariants
+## Trust and temporal semantics
 
-1. Connector and model output is not truth by default.
-2. Claims retain source-linked evidence and provenance.
-3. Imported claims begin as proposed; human review is required for verification.
-4. A claim without supporting evidence cannot be marked verified.
-5. Project state distinguishes verified, uncertain, conflicting and rejected claims.
-6. Handover drafts preserve a point-in-time snapshot; only verified, evidence-linked claims enter the verified section.
-7. Uncertainty and conflicts remain explicit.
+1. Connector output is untrusted and imported claims are not verified by default.
+2. Claims retain source-linked evidence.
+3. A claim without supporting evidence cannot be marked verified.
+4. Bitemporal assertions separate when something applied from when the system recorded it.
+5. Superseded assertions remain queryable at earlier transaction times.
+6. Graph relationships are project-scoped and may cite evidence.
+7. A generated handover is a snapshot, not an authorization boundary.
 
-## Explicit limitations — do not misrepresent these
+## Explicit limitations
 
-- GitHub ingestion is public-repository only. OAuth and private repositories are not supported.
-- The importer is bounded to README, recent commits and open issues. It is not a complete repository crawler and does not yet ingest PR review threads or arbitrary source files.
-- Claim classification is heuristic lexical triage. There is no configured LLM extraction provider, semantic entity resolution or autonomous project reconstruction.
-- The project-state endpoint aggregates persisted claims; it does not infer missing facts.
-- Claim history currently records review transitions, not automatic semantic revisions or temporal supersession.
-- Handover drafts are persisted, but recipient approval, export and recipient-specific access checks are not implemented.
-- Authentication, tenant isolation, project membership and source-level permission propagation are not implemented. Do not ingest confidential data or share sensitive handovers.
-- SQLAlchemy `create_all` supports the MVP schema bootstrap; production schema evolution requires migrations.
-- The app seeds clearly labelled synthetic demo records when the database has no projects.
+- GitHub ingestion is public-repository only and bounded to README, recent commits and open issues. Pull-request review threads and arbitrary repository files are not ingested.
+- Claim extraction is still heuristic lexical triage. No LLM extraction provider or semantic extraction benchmark is implemented.
+- The temporal assertion model is a foundation; automated temporal inference and full claim lifecycle reconciliation remain future work.
+- Entity canonicalization is normalized-name based. Probabilistic entity resolution and alias management are not implemented.
+- Contradiction and stale-knowledge detection are not implemented.
+- Authentication, tenant isolation, project membership, source-level authorization and permission-aware retrieval are not implemented. Do not ingest confidential sources or treat handovers as access-controlled.
+- Database initialization still uses SQLAlchemy `create_all`; schema migrations are not yet configured.
+- The application seeds synthetic demo records when the database has no projects.
 
-## Run locally
+## Local development
 
 Backend (Git Bash):
 
@@ -93,4 +105,8 @@ npx tsc --noEmit
 npm run build
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DOMAIN_MODEL.md](docs/DOMAIN_MODEL.md), [docs/ROUND2_PLAN.md](docs/ROUND2_PLAN.md) and [docs/ROUND2_ENGINEERING_STATUS.md](docs/ROUND2_ENGINEERING_STATUS.md).
+The tests currently cover domain contracts, ingestion persistence/deduplication, temporal assertion semantics, graph persistence and handover snapshots. Run the commands locally and inspect CI before treating the current branch as validated.
+
+## Product objective
+
+The target is a compact, technically deep portfolio system demonstrating evidence provenance, bitemporal data modelling, knowledge graph foundations, permission-aware retrieval research, project-state reconstruction and reproducible evaluation. The project deliberately excludes production SaaS scope.
