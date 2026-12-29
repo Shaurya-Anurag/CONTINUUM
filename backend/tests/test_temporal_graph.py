@@ -136,3 +136,13 @@ def test_bitemporal_correction_preserves_what_system_knew_before_correction():
             "Runtime was Python 3.12"
         ]
     engine.dispose()
+
+
+def test_temporal_and_graph_models_are_registered_in_api_metadata():
+    from app.main import app
+    expected = {"claim_assertions", "knowledge_entities", "entity_relationships"}
+    assert expected.issubset(set(Base.metadata.tables))
+    paths = app.openapi()["paths"]
+    assert "/api/v1/claims/{claim_id}/assertions" in paths
+    assert "/api/v1/projects/{project_id}/timeline" in paths
+    assert "/api/v1/projects/{project_id}/graph" in paths
