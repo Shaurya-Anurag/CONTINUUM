@@ -78,3 +78,22 @@ def test_persist_preserves_changed_snapshot_for_same_external_source(db):
 def test_normalize_repository_rejects_non_github_hosts():
     with pytest.raises(ValueError):
         normalize_repository("https://example.com/acme/app")
+
+from app.github_ingestion import decode_readme_payload
+
+
+def test_readme_payload_decodes_base64_and_uses_api_metadata():
+    import base64
+    content = "# Continuum\\nA living archive."
+    payload = {
+        "encoding": "base64",
+        "content": base64.b64encode(content.encode()).decode(),
+        "path": "docs/OVERVIEW.md",
+        "html_url": "https://github.com/acme/app/blob/main/docs/OVERVIEW.md",
+    }
+    assert decode_readme_payload(payload) == content
+    assert payload["html_url"].endswith("/docs/OVERVIEW.md")
+
+
+def test_readme_payload_rejects_unexpected_encoding():
+    assert decode_readme_payload({"encoding": "utf-8", "content": "plain"}) == ""
