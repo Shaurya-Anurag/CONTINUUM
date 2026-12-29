@@ -273,11 +273,15 @@ def create_claim_assertion(claim_id: str, payload: AssertionCreate, db: Session 
         ).all()
         if len(rows) != len(evidence_ids):
             raise HTTPException(422, "Every evidence ID must belong to this project")
+    recorded_now = datetime.now(timezone.utc)
+    if payload.supersedes_assertion_id:
+        # Close the prior system-time interval while preserving its historical record.
+        prior.recorded_until = recorded_now
     row = ClaimAssertion(
         id=str(uuid4()), claim_id=claim_id, statement=payload.statement,
         status=payload.status, valid_from=payload.valid_from, valid_until=payload.valid_until,
         supersedes_assertion_id=payload.supersedes_assertion_id, evidence_ids=evidence_ids,
-        recorded_by=payload.recorded_by, rationale=payload.rationale,
+        recorded_from=recorded_now, recorded_by=payload.recorded_by, rationale=payload.rationale,
     )
     db.add(row)
     db.commit()
